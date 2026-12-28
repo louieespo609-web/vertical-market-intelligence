@@ -1,0 +1,52 @@
+/* The printed study. Used only by report.html, which the server turns into a PDF. */
+@page { size: letter; margin: 20mm 19mm 19mm;
+  @bottom-right { content: counter(page) " of " counter(pages); font: 8pt "Segoe UI", Arial, sans-serif; color: #5b6470; } }
+:root { --ink: #16191d; --soft: #5b6470; --line: #d5dae0; --accent: #1b4f8f; --tint: #eff4fa; --warn: #8a4b00; }
+* { box-sizing: border-box; }
+html { -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+body { margin: 0; color: var(--ink); background: #fff; font: 10pt/1.5 "Segoe UI", Arial, sans-serif; }
+@media screen { body { max-width: 178mm; margin: 12mm auto; padding: 0 4mm; } }
+h1, h2, h3, h4 { margin: 0; line-height: 1.2; break-after: avoid; text-wrap: balance; }
+h1 { font-size: 27pt; font-weight: 700; letter-spacing: -.02em; }
+h2 { font-size: 16pt; font-weight: 700; letter-spacing: -.01em; margin: 11mm 0 3.5mm; padding-top: 2.5mm; border-top: 1.5pt solid var(--ink); }
+h3 { font-size: 11.5pt; font-weight: 700; margin: 6mm 0 1.5mm; }
+p { margin: 0 0 2.5mm; orphans: 3; widows: 3; }
+a { color: inherit; text-decoration: none; overflow-wrap: anywhere; }
+.sub { font-size: 12.5pt; color: var(--soft); margin: 2mm 0 0; }
+.made { font-size: 8.5pt; color: var(--soft); margin: 3mm 0 7mm; }
+.lead { background: var(--tint); padding: 5mm 6mm 3mm; margin-bottom: 4mm; }
+.lead h3 { margin: 0 0 2.5mm; color: var(--accent); }
+.note { font-size: 8.5pt; color: var(--soft); }
+sup { font-size: 7pt; line-height: 0; color: var(--accent); margin-left: .15em; }
+.flag { font-size: 7.5pt; font-weight: 600; color: var(--warn); white-space: nowrap; }
+dl { margin: 0; }
+.fact { display: grid; grid-template-columns: 36mm 1fr; gap: 5mm; padding: 1.8mm 0; border-top: .5pt solid var(--line); break-inside: avoid; }
+.lead .fact { border-color: #cfdceb; }
+.lead .fact:first-of-type { border-top: 0; }
+dt { font-weight: 600; color: var(--soft); font-size: 9pt; }
+dd { margin: 0; overflow-wrap: anywhere; }
+ul { margin: 0 0 2.5mm; padding-left: 5mm; }
+li { margin-bottom: 1.6mm; break-inside: avoid; }
+table { width: 100%; border-collapse: collapse; font-size: 8.8pt; line-height: 1.4; }
+thead { display: table-header-group; }
+th { text-align: left; font-size: 8pt; color: var(--soft); font-weight: 600; border-bottom: 1pt solid var(--ink); padding: 0 3mm 1.2mm 0; vertical-align: bottom; }
+td { padding: 1.8mm 3mm 1.8mm 0; border-bottom: .5pt solid var(--line); vertical-align: top; }
+tr { break-inside: avoid; }
+tr.here td { background: var(--tint); }
+th.num, td.num { text-align: right; white-space: nowrap; }
+td:first-child { font-weight: 600; }
+td.plain { font-weight: 400; white-space: nowrap; }
+.company { break-inside: avoid-page; margin-bottom: 5mm; }
+.company h3 { margin-bottom: 0; }
+.company .kind { color: var(--soft); font-size: 9pt; margin-bottom: 1.2mm; }
+.company p { margin-bottom: 1.2mm; }
+.sources { font-size: 7.8pt; line-height: 1.4; list-style: none; padding: 0; columns: 2; column-gap: 8mm; }
+.sources li { display: grid; grid-template-columns: 7mm 1fr; margin-bottom: 1.2mm; }
+.sources b { color: var(--accent); font-weight: 600; }
+.sources span { overflow-wrap: anywhere; }
+
+.bar { display: flex; flex-wrap: wrap; align-items: center; gap: 4mm; margin-bottom: 10mm; color: var(--soft); }
+.bar button { font: 600 11pt "Segoe UI", Arial, sans-serif; padding: 2.5mm 5mm; border: 0; background: var(--accent); color: #fff; cursor: pointer; }
+.bar button:disabled { opacity: .5; cursor: default; }
+@media print { .bar { display: none; } }
+@media screen and (max-width: 640px) { .fact { grid-template-columns: 1fr; gap: 1mm; } table { display: block; overflow-x: auto; } }

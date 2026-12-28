@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Vertical Market Intelligence Platform</title>
+<meta name="description" content="Market research across 22 US industry verticals: 100 companies, 129 funding rounds, value chains and official sales and jobs figures, with a source for every verified fact. Explore it as an interactive 3D brain.">
+<meta name="author" content="Louis Esposito">
+<meta name="theme-color" content="#000000">
+<meta property="og:type" content="website">
+<meta property="og:title" content="Vertical Market Intelligence Platform">
+<meta property="og:description" content="22 verticals, 100 companies and 129 funding rounds, sourced fact by fact and explored as an interactive 3D brain.">
+<meta property="og:image" content="https://louieespo609-web.github.io/vertical-market-intelligence/assets/preview.jpg">
+<meta property="og:url" content="https://louieespo609-web.github.io/vertical-market-intelligence/">
+<meta name="twitter:card" content="summary_large_image">
+<link rel="icon" href="assets/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="brain" aria-hidden="true"></canvas>
+<button type="button" id="motion">Pause motion</button>
+<header class="top">
+  <h1>Vertical Market Intelligence Platform</h1>
+  <div id="views" role="navigation" aria-label="Pages"></div>
+  <form id="open-form" autocomplete="off">
+    <label>Vertical
+      <input id="vertical" list="vertical-list" required maxlength="60" placeholder="Such as Construction">
+    </label>
+    <label>Company (optional)
+      <input id="company" list="company-list" maxlength="80" placeholder="Such as Bedrock Robotics">
+    </label>
+    <button class="primary">Open</button>
+    <datalist id="vertical-list"></datalist>
+    <datalist id="company-list"></datalist>
+  </form>
+</header>
+<p id="about"><span>Market research on 22 US verticals, 100 companies and 129 funding rounds, with a source for every verified fact. Facts checked December 2026.</span> <span>Built by Louis Esposito with Claude Code. <a href="https://github.com/louieespo609-web/vertical-market-intelligence">View the code</a></span></p>
+<noscript><p style="padding:1rem 2rem">This site needs JavaScript. Turn it on in your browser settings, then reload the page.</p></noscript>
+
+<div id="notice" role="status"></div>
+<main id="home" hidden></main>
+<main id="page" hidden></main>
+<div id="study" class="layout" hidden>
+  <nav aria-label="Sections" id="nav"></nav>
+  <div id="space" hidden>
+    <div id="toast" role="status"></div>
+    <div id="brain-stage" aria-label="Brain of entries. The same entries are listed beside it."><div id="tip" hidden></div></div>
+    <div id="size" role="group" aria-label="Brain size"><button type="button" id="smaller" aria-label="Smaller">−</button><button type="button" id="larger" aria-label="Larger">+</button><button type="button" id="full" aria-pressed="false">Fill the screen</button></div>
+    <div id="table" hidden></div>
+    <div id="folders"></div>
+    <div id="time" aria-label="Timeline"></div>
+    <aside id="panel" aria-label="Live feed and entries"></aside>
+  </div>
+  <main id="agents-doc" hidden>
+    <section id="your-agents">
+      <h2>Your agents</h2>
+      <p class="hint">Use Grok, Muse or any other agent. Tell it what to look for, and what it sends back appears in the brain.</p>
+      <div class="pair">
+        <form id="wants-form"><label>1. What you want it to find
+          <textarea id="wants" rows="7" maxlength="8000" placeholder="Example: hospital staffing figures, new warehouse robots, and how small retailers are using AI. Skip politics."></textarea></label>
+          <div class="actions"><button>Save</button><button type="button" class="primary" id="copy-agent">Copy instructions for my agent</button></div></form>
+        <form id="paste-form"><label>2. Paste what your agent sent
+          <textarea id="sent" rows="7" required placeholder="JSON, or plain text with a link on each line"></textarea></label>
+          <div class="actions"><label class="inline">Agent <input id="agent" maxlength="30" placeholder="Name"></label><button class="primary">Add to the brain</button></div></form>
+      </div>
+      <p class="hint" id="inbox-state"></p>
+    </section>
+    <div id="sent-list"></div>
+  </main>
+  <main id="doc">
+    <div id="heading"></div>
+    <div id="errors"></div>
+    <section id="cross" hidden></section>
+    <section id="news"><h2>News</h2>
+      <form id="terms-form" autocomplete="off"><label>Search outside sources for <input id="terms" maxlength="100"></label><button>Search</button></form>
+      <div id="news-body"></div></section>
+    <section id="signals"><h2>Outside data</h2>
+      <p class="hint">Live results to check, not verified facts. Nothing is saved unless you add it.</p>
+      <div id="signals-body"></div></section>
+    <section id="market"></section>
+    <section id="chain"></section>
+    <div class="filters" id="filters">
+      <label>Search <input id="q" type="search" placeholder="Name, investor, customer"></label>
+      <label>Stage <select id="stage"></select></label>
+      <label>Subsector <select id="subsector"></select></label>
+      <button type="button" id="clear">Clear</button>
+    </div>
+    <section id="companies"></section>
+    <section id="funding"></section>
+    <section id="watchlist"></section>
+  </main>
+</div>
+<dialog id="palette" aria-label="Search or command">
+  <form id="command-form" autocomplete="off"><input id="command" type="search" placeholder="Try: unverified funding, or table of company by status" aria-label="Search or command" autofocus></form>
+  <ul id="results"></ul>
+</dialog>
+<script>if (!location.hash) history.replaceState(null, '', '#/*');</script>
+<script src="online.js"></script>
+<script type="module" src="app.js"></script>
+</body>
+</html>

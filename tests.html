@@ -1,0 +1,287 @@
+<!doctype html>
+<meta charset="utf-8">
+<title>Tests</title>
+<pre id="out">Running</pre>
+<script type="module">
+import * as c from './core.js';
+import * as s from './sources.js';
+import * as k from './corpus.js';
+import * as p from './papers.js';
+import * as n from './inbox.js';
+import * as i from './insight.js';
+import * as o from './official.js';
+import * as v from './relevance.js';
+import { placer } from './brain.js';
+import { createSources, readNarrative } from './report.js';
+import { agentRows, createLog, sourceRows } from './feed.js';
+const out = [];
+let failed = 0;
+const eq = (a, b) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`got ${JSON.stringify(a)}, wanted ${JSON.stringify(b)}`); };
+const test = (name, fn) => { try { fn(); out.push(`ok    ${name}`); } catch (e) { failed++; out.push(`FAIL  ${name}: ${e.message}`); } };
+const ok = (value) => ({ value, source: 'https://example.com/x', checked: '2026-01-02' });
+const wrap = (files) => Object.fromEntries(Object.entries(files).map(([k, v]) => [k, { text: typeof v === 'string' ? v : JSON.stringify(v) }]));
+const make = (over = {}, slug = 'test') => c.parseStudy(slug, wrap({ ...c.newStudyFiles('Test'), ...over }));
+const rows = [
+  { id: 'a', name: 'Alpha', stage: ok('Seed'), subsector: ok('Tools'), totalRaisedUsd: ok(10), investors: ok(['Fund X']) },
+  { id: 'b', name: 'Beta', stage: ok('seed'), subsector: ok('Data'), totalRaisedUsd: ok(30) },
+  { id: 'c', name: 'Gamma', totalRaisedUsd: { value: 999 } },
+  { id: 'd', name: 'Delta', stage: ok('Series A') },
+];
+const funding = [{ companyId: 'b', round: 'Seed', date: '2025-03', amountUsd: 30, investors: ['fund x'] }, { companyId: 'a', round: 'Seed', date: '', amountUsd: null }, { companyId: 'd', round: 'A', date: '2026-01-01', amountUsd: 5 }];
+const full = make({ 'companies.json': rows, 'funding.json': funding, 'watchlist.json': [{ companyId: 'a', reason: 'Strong team' }] });
+
+test('new study is clean and has no invented values', () => {
+  const s = make({ ...c.newStudyFiles('Test', 'Acme') });
+  eq(s.errors, []); eq(s.companies.length, 1);
+  const e = c.evidence(s); eq([e.verified, e.unverified, e.blank === e.total], [0, 0, true]);
+});
+test('verified needs a value, a web link and a real past date', () => {
+  eq(c.factStatus(ok('x')), 'verified');
+  eq(c.factStatus(ok(0)), 'verified');
+  eq(c.factStatus(ok('')), 'blank');
+  eq(c.factStatus({ value: 'x' }), 'unverified');
+  eq(c.factStatus({ ...ok('x'), source: 'javascript:alert(1)' }), 'unverified');
+  eq(c.factStatus({ ...ok('x'), checked: '2026-02-30' }), 'unverified');
+  eq(c.factStatus({ ...ok('x'), checked: '2999-01-01' }), 'unverified');
+});
+test('folder names are safe', () => {
+  eq([c.slugify('Café & Bar Tech'), c.slugify('../../x'), c.slugify('CON')], ['cafe-and-bar-tech', 'x', 'con-study']);
+  eq(/^item-/.test(c.slugify('日本')), true);
+});
+test('filters cover companies, funding and watchlist together', () => {
+  const r = c.applyFilters(full, { stage: 'Seed' });
+  eq([r.companies.map((x) => x.id), r.funding.length, r.watchlist.length], [['a', 'b'], 2, 1]);
+  eq(c.applyFilters(full, { stage: c.UNKNOWN }).companies.map((x) => x.id), ['c']);
+  eq(c.applyFilters(full, { stage: 'Seed', subsector: 'data' }).companies.map((x) => x.id), ['b']);
+  eq(c.applyFilters(full, { q: 'fund x' }).companies.map((x) => x.id), ['a']);
+});
+test('grouping follows stage order, unknown last', () => eq(c.groupByStage(full, full.companies).map((g) => g.stage), ['Seed', 'Series A', null]));
+test('funding is newest first, undated last', () => eq(full.funding.map((r) => r.company.id), ['d', 'b', 'a']));
+test('cross-reference peers, funding and investors', () => {
+  const x = c.crossReference(full, full.companies[0], [full]);
+  eq(x.peers.stage.map((p) => p.id), ['b']); eq(x.peers.valueChain, null);
+  eq(x.funding, { own: 10, median: 30, counted: 1, peers: 3, rank: 2 });
+  eq(x.sharedInvestors.map((s) => s.company.id), ['b']);
+});
+test('unverified totals are not ranked', () => eq(c.crossReference(full, full.companies[2]).funding.rank, null));
+test('finds the same company in another vertical', () => {
+  const other = make({ 'companies.json': [{ id: 'zz', name: ' ALPHA ' }] }, 'other');
+  eq(c.crossReference(full, full.companies[0], [full, other]).elsewhere.map((e) => e.study.slug), ['other']);
+});
+test('broken file is named and the rest still loads', () => {
+  const s = make({ 'companies.json': '[{', 'funding.json': funding });
+  eq([s.errors.map((e) => e.file), s.companiesBroken, s.market.length > 0], [['companies.json'], true, true]);
+});
+test('bad entries are reported', () => {
+  const s = make({ 'companies.json': [{ id: 'a', name: 'A', totalRaisedUsd: ok('$1M') }, { id: 'a', name: 'B' }, 5], 'funding.json': [{ companyId: 'no' }, { companyId: 'a', date: 'May' }] });
+  eq(s.errors.length, 5); eq(s.companies[0].facts.totalRaisedUsd.value, null);
+});
+test('missing file is reported', () => { const f = wrap(c.newStudyFiles('T')); f['market.md'] = { missing: true }; eq(c.parseStudy('t', f).errors.map((e) => e.file), ['market.md']); });
+test('adding a company keeps existing entries and avoids id clashes', () => {
+  const r = c.addCompany(JSON.stringify([{ id: 'acme', name: 'Acme!', custom: 1 }]), 'Acme');
+  const v = JSON.parse(r.text); eq([r.id, v.length, v[0].custom], ['acme-2', 2, 1]);
+});
+test('median', () => eq([c.median([]), c.median([3, 1, 2]), c.median([1, 2])], [null, 2, 1.5]));
+test('news merges, drops repeats and unsafe links, newest first', () => {
+  const a = s.NEWS.hackernews.parse({ hits: [{ title: 'One', url: 'https://a.com/1', created_at: '2026-01-01T10:00:00Z' }, { title: 'Bad', url: 'javascript:1' }] });
+  const b = s.NEWS.hackernews.parse({ hits: [{ title: 'one', url: 'https://b.com/1', created_at: '2026-01-03T00:00:00Z' }, { title: 'Two', url: 'https://b.com/2', created_at: '2026-02-01T00:00:00Z' }] });
+  eq(s.mergeNews([a, b]).map((x) => x.title), ['Two', 'One']);
+});
+const feed = (items) => `<rss><channel>${items}</channel></rss>`;
+const story = (title, extra = '') => `<item><title>${title}</title><link>https://www.wsj.com/a/${encodeURIComponent(title)}?mod=x</link><pubDate>Thu, 24 Dec 2026 01:00:00 GMT</pubDate>${extra}</item>`;
+test('paper feeds give headline, summary, date and a clean link', () => {
+  const [x, ...rest] = p.parseFeed(feed(story('One', '<description>A &lt;b&gt;bold&lt;/b&gt; &amp;amp; short summary</description>') + '<item><title>Bad</title><link>javascript:1</link></item>'), 'WSJ');
+  eq([x.title, x.url, x.date, x.publisher, x.detail, rest.length], ['One', 'https://www.wsj.com/a/One', '2026-12-24', 'WSJ', 'A bold & short summary', 0]);
+});
+test('a paper reply that is not a feed is an error', () => { let bad = 0; for (const t of ['<html>', '<a></a>', '']) try { p.parseFeed(t, 'x'); } catch { bad++; } eq(bad, 3); });
+test('paper stories are kept by sector words, summaries and tags', () => {
+  const all = p.parseFeed(feed(story('Hospitals face cuts') + story('A quiet day', '<category>Medicare</category>') + story('Restored paintings') + story('New stores open')), 'x');
+  const pick = (q, company) => all.filter(p.matcher(q, company)).map((x) => x.title);
+  eq([pick('health care'), pick('Retail'), pick('quiet days'), pick('')], [['Hospitals face cuts', 'A quiet day'], ['New stores open'], ['A quiet day'], []]);
+});
+test('organization tags count for companies, not sectors', () => {
+  const tag = (kind, t) => `<category domain="http://www.nytimes.com/namespaces/keywords/${kind}">${t}</category>`;
+  const all = p.parseFeed(feed(story('Chips hearing', tag('nyt_org', 'Senate Committee on Banking')) + story('Rates rise', tag('des', 'Banking and Financial Institutions'))), 'x');
+  eq([all.filter(p.matcher('banking')).map((x) => x.title), all.filter(p.matcher('Senate Committee on Banking', true)).length], [['Rates rise'], 1]);
+});
+test('company stories need the whole name with its capitals', () => {
+  const all = p.parseFeed(feed(story('Vori raises money') + story('Voriconazole recall') + story('Fed misses target') + story('Target profits rise')), 'x');
+  eq([all.filter(p.matcher('Vori, Inc.', true)).length, all.filter(p.matcher('Target', true)).map((x) => x.title)], [1, ['Target profits rise']]);
+});
+test('sector sections are read as well as the general ones', () => eq([p.sectionsFor('nyt', 'health care').includes('Health'), p.sectionsFor('nyt', 'health care').includes('Business'), p.sectionsFor('wsj', 'anything else').length > 3], [true, true, true]));
+test('exact company names rank above similar ones', () => {
+  eq(s.rankByName([{ title: 'Acme Milton LLC' }, { title: 'Acme, Inc.' }], 'Acme').map((x) => x.exact), [true, false]);
+});
+test('Form D amounts and first sale date', () => {
+  eq(s.parseFiling('<edgarSubmission><offeringData><typeOfFiling><dateOfFirstSale><value>2025-04-02</value></dateOfFirstSale></typeOfFiling><offeringSalesAmounts><totalOfferingAmount>Indefinite</totalOfferingAmount><totalAmountSold>1500000</totalAmountSold></offeringSalesAmounts></offeringData></edgarSubmission>'), { sold: 1500000, firstSale: '2025-04-02' });
+});
+test('odd replies do not crash any source', () => { for (const x of Object.values(s.ALL)) for (const d of [{}, { hits: {} }, { results: null }, { hits: { hits: [{}] } }]) x.parse(d); });
+test('outside facts never replace existing ones', () => {
+  const t = JSON.stringify([{ id: 'a', name: 'A', hq: { value: 'Paris' } }]);
+  let blocked = false; try { c.setFact(t, 'a', 'hq', ok('Rome')); } catch { blocked = true; }
+  eq([blocked, JSON.parse(c.setFact(t, 'a', 'website', ok('x')))[0].website.value], [true, 'x']);
+});
+test('the same filing is not saved twice', () => {
+  const r = { companyId: 'a', source: 'https://sec.gov/1' };
+  let blocked = false; try { c.addRound(c.addRound('[]', r), r); } catch { blocked = true; }
+  eq(blocked, true);
+});
+const lead = (source, title, date = '') => ({ source, sourceLabel: source, item: { title, date, url: 'https://x.com/' + encodeURIComponent(title), publisher: '', detail: '' } });
+const ents = k.buildEntries(full, [lead('hackernews', 'Alpha raises money', '2026-02-03'), lead('hackernews', 'Alphabet results', '2026-02-04'), lead('fedreg', 'A rule', '2025-01-01')]);
+test('every fact, round, watchlist item and result becomes one entry', () => { eq(ents.length, 7 + 4 * 14 + 3 + 1 + 3); eq(new Set(ents.map((e) => e.id)).size, ents.length); });
+test('headlines link to a company only by its whole name', () => eq(ents.filter((e) => e.status === 'lead').map((e) => e.companies), [['a'], [], []]));
+test('commands: status, folder, date and text', () => {
+  const now = new Date(2026, 11, 23), p = (t) => k.parseCommand(t, now);
+  eq(p('What is blank?').filter.statuses, ['blank']); eq(p('show unverified').filter.statuses, ['unverified']);
+  eq([p('Alpha news').filter.folders, p('Alpha news').filter.text], [['news'], 'alpha']);
+  eq([p('funding in march 2025').filter.from, p('funding in march 2025').filter.text], ['2025-03', '']);
+  eq(p('show me everything').filter, k.NO_FILTER);
+  const t = p('Make a table of companies by month'); eq([t.view, t.rows, t.cols], ['table', 'company', 'month']);
+});
+test('period filter handles years, months and days', () => {
+  const m = (date, from, to) => k.matches({ ...ents[0], date }, { ...k.NO_FILTER, from, to });
+  eq([m('2026-03-15', '2026-03', '2026-03'), m('2026-04-01', '2026-03', '2026-03'), m('2026-04-01', '2026', '2026'), m('', '2026', '2026'), m('2025', '2025-03', '2025-06')], [true, false, true, false, false]);
+});
+test('table counts every matching entry once per row', () => {
+  const t = k.pivot(ents, 'folder', 'status', full); eq(t.rows.reduce((n, r) => n + r.cells.flat().length, 0), ents.length);
+});
+test('connected entries share a company', () => { const e = ents.find((x) => x.title === 'Alpha raises money'); eq(k.related(e, ents).every((x) => x.companies.includes('a')), true); eq(k.related(ents[0], ents.map((x) => ({ ...x, url: '' }))).length, 0); });
+test('timeline fills gaps between dates', () => { const t = k.timeline([{ date: '2026-01-05' }, { date: '2026-03-01' }]); eq(t.bins.map((b) => b.count), [1, 0, 1]); });
+test('a fact can hold several sources, without repeats or unsafe links', () => {
+  const f = c.parseStudy('t', { ...c.newStudyFiles('T'), 'market.json': '' });
+  eq(c.sourcesOf({ source: 'https://a.com/', also: ['https://b.com/', 'https://a.com/', 'javascript:1'] }), ['https://a.com/', 'https://b.com/']);
+  eq(c.sourcesOf(undefined), []);
+});
+test('feed lists each arrival once and only after it is let in', () => {
+  const log = createLog(), src = (at, state = 'ok') => [{ id: 'hackernews', q: 'x', label: 'hackernews', state, at, count: 2, error: 'No answer' }];
+  const some = ents.filter((e) => e.source === 'hackernews');
+  log.update(some, src(1), 1); eq([log.queue.length, log.events.length], [2, 0]);
+  log.reveal(some, 1); eq([log.queue.length, log.events[0].title], [1, 'Alpha raises money']);
+  log.reveal(some, 9); log.update(some, src(1), 2); eq([log.queue.length, log.events.length], [0, 2]);
+  log.update(some, src(3), 3); eq(log.events[0].type, 'check');
+  log.update(some, src(4, 'failed'), 4); eq(log.events[0].type, 'failed');
+});
+test('feed reports a fact when it is saved, not when a study opens', () => {
+  const log = createLog(), e = { ...ents[0], status: 'blank', detail: '' };
+  log.update([e], [], 1); eq(log.events.length, 0);
+  log.update([{ ...e, status: 'verified', detail: 'Ten' }], [], 2); eq(log.events.map((x) => x.type), ['saved']);
+});
+test('source rows join the vertical and company searches', () => eq(sourceRows([{ id: 'a', label: 'A', state: 'ok', count: 2, at: 1 }, { id: 'a', label: 'A', state: 'loading', count: 0, at: 0 }]), [{ id: 'a', label: 'A', count: 2, at: 1, error: '', reading: '', failures: 0, state: 'ok' }]));
+test('a source is failed only when every search failed', () => {
+  const r = (...states) => sourceRows(states.map((state) => ({ id: 'a', label: 'A', state, count: 0, at: 1 })))[0];
+  eq([r('ok', 'failed').state, r('ok', 'failed').failures, r('failed').state], ['ok', 1, 'failed']);
+});
+test('every source belongs to exactly one agent and one known folder', () => {
+  const ids = s.AGENTS.flatMap((a) => a.sources); eq(ids.slice().sort(), Object.keys(s.ALL).sort()); eq(s.AGENTS.length, 5);
+  eq(ids.filter((id) => !k.FOLDERS.some(([f]) => f === k.SOURCE_FOLDER[id])), []);
+});
+test('agents report what they are reading', () => {
+  const [a] = agentRows(sourceRows([{ id: 'archive', q: 'mining', vertical: 'Mining', label: 'Books', state: 'loading', count: 0, at: 0 }]), s.AGENTS);
+  eq([a.id, a.doing], ['books', { source: 'Books', on: 'Mining' }]);
+});
+test('book and report replies are read', () => {
+  const v = s.VERTICAL_SIGNALS;
+  eq(v['crossref-books'].parse({ message: { items: [{ DOI: '10.1/x', title: ['Mines &amp; Men'], published: { 'date-parts': [[2025, 9, 4]] }, publisher: 'P', author: [{ given: 'A', family: 'B' }] }] } })[0], { title: 'Mines & Men', url: 'https://doi.org/10.1/x', date: '2025-09-04', publisher: 'P', detail: 'A B' });
+  eq(v['crossref-reports'].parse({ message: { items: [{ DOI: '10.1/x', title: ['T'], published: { 'date-parts': [[2025]] } }] } })[0].date, '');
+  eq(v.archive.parse({ response: { docs: [{ identifier: 'a b', title: 'B', year: 1967, publicdate: '2026-08-05T01:25:57Z', creator: 'C' }] } })[0].detail, 'Published 1967, added to the archive on this date');
+});
+test('titles must hold every word searched for', () => eq([s.about('Process Mining Workshops', 'mining'), s.about('If This World Were Mine', 'mining'), s.about('In Defense of X', 'drone defense')], [true, false, false]));
+test('all verticals keeps every entry apart by study', () => {
+  const j = k.joinStudies([full, make({}, 'other')], { other: [lead('hackernews', 'Alpha raises money')] });
+  eq(j.entries.length, k.buildEntries(full).length + 8); eq(new Set(j.entries.map((e) => e.id)).size, j.entries.length);
+  const many = k.joinStudies(Array.from({ length: 25 }, (_, i) => ({ ...make({}, `s${i}`), name: `V${i}` }))); eq(k.pivot(many.entries, 'vertical', 'folder', many).rows.length, 25);
+  eq([j.entries.at(-1).slug, j.companies[0].home], ['other', full.slug]);
+});
+const sentAs = (t) => n.readDelivery(typeof t === 'string' ? t : JSON.stringify(t), 'Grok').items;
+const link1 = 'https://x.com/NASA/status/123';
+test('agent deliveries are read in many JSON shapes', () => {
+  const one = { text: 'Hi', url: link1, likes: '1.5K', topic: 'Science' };
+  for (const shape of [[one], { items: [one] }, { posts: [one] }, { results: [one] }, one, { Science: [{ ...one, topic: undefined }] }, JSON.stringify(one) + '\n' + JSON.stringify(one), 'Here you go:\n```json\n' + JSON.stringify([one]) + '\n```\nDone']) {
+    const [i] = sentAs(shape); eq([i.title, i.id, i.handle, i.likes, i.topic, i.agent], ['Hi', '123', 'NASA', 1500, 'Science', 'Grok']);
+  }
+  const [api] = sentAs({ data: [{ id: '9', text: 'T', author_id: '1', created_at: '2026-12-01T00:00:00Z' }], includes: { users: [{ id: '1', username: 'zed' }] } });
+  eq([api.url, api.handle, api.date], ['https://x.com/i/web/status/9', 'zed', '2026-12-01']);
+  eq(sentAs({ agent: 'Muse', items: [one] })[0].agent, 'Muse');
+});
+test('agent deliveries are read as plain text with links', () => {
+  const got = sentAs('## Finance\n1. **Rates held** - https://x.com/a/status/1.\n* [Fed minutes](https://x.com/b/status/2)\nA quote on its own line\nhttps://x.com/c/status/3\n\n**Science:**\n- No link here\n- Moon news (link: https://x.com/d/status/4)');
+  eq(got.map((i) => [i.title, i.id, i.topic]), [['Rates held', '1', 'Finance'], ['Fed minutes', '2', 'Finance'], ['A quote on its own line', '3', 'Finance'], ['Moon news', '4', 'Science']]);
+});
+test('unsafe or unreadable deliveries do no harm', () => {
+  eq(sentAs([{ text: 'a', url: 'javascript:alert(1)', date: '2026-02-31', handle: 'not a name' }]).map((i) => [i.url, i.date, i.handle, /no link given/.test(i.detail)]), [['', '', '', true]]);
+  for (const t of ['', 'hello', '{', '[]', '[null, 4, [1]]', '{"items":"x"}', 'null']) n.readDelivery(t);
+  eq([n.readDelivery('hello').problem !== '', n.readInbox([{ name: 'bad.json', text: '{', at: 1 }]).problems.length], [true, 1]);
+});
+test('deliveries are joined, named after their agent and sorted to the right place', () => {
+  const box = n.readInbox([{ name: '20261224-101010-123-muse-code.json', text: JSON.stringify([{ text: 'a', url: link1 }]), at: 5 }, { name: 'grok.txt', text: `again ${link1}\nb https://a.com/1`, at: 9 }]);
+  eq([box.items.map((i) => i.agent), box.at], [['Muse code', 'Your agent'], 9]);
+  const put = n.sortInbox(['mining', 'FINANCE', 'Odd', ''].map((topic) => ({ topic })), [{ name: 'Mining', slug: 'mining' }]); eq(put.map((i) => [i.slug, i.field]), [['mining', 'Mining'], ['', 'FINANCE'], ['', 'Odd'], ['', 'Your agents']]);
+  const e = n.agentEntries([box.items[0], box.items[1]].map((item) => ({ source: 'inbox', sourceLabel: 'Your agents', field: 'Odd', item })));
+  eq([e.length, e.every((i) => i.folder === 'agents' && i.status === 'lead')], [2, true]);
+});
+const sales = (n, v) => { let y = 2024, m = 10; return Array.from({ length: n }, (_, j) => { m++; if (m > 12) { m = 1; y++; } return `${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][m - 1]}-${y},${v(j)}`; }).join(' '); };
+test('facts go out of date after 60 days and only verified ones are listed', () => {
+  eq([i.isStale({ checked: '2026-01-01' }, '2026-03-02'), i.isStale({ checked: '2026-01-01' }, '2026-03-03'), i.isStale({ checked: '' }, '2026-03-03')], [false, true, false]);
+  const r = i.recheckList([full], '2026-06-01'); eq([r.stale.length, r.checked, r.oldest], [8, 8, '2026-01-02']);
+  eq(i.recheckList([full], '2026-01-05').stale.length, 0);
+});
+test('changes since the last visit are named by kind', () => {
+  const before = i.snapshot([full]), now = structuredClone(rows);
+  eq(i.changesSince(before, [full]), []);
+  now[0].stage = ok('Series A'); now[0].hq = ok('Austin'); now[1].stage.checked = '2026-01-03'; delete now[1].totalRaisedUsd; now.push({ id: 'e', name: 'Echo', stage: ok('Seed') });
+  const next = make({ 'companies.json': now, 'funding.json': [...funding, { companyId: 'a', round: 'A', date: '2026-02-01' }], 'watchlist.json': [] });
+  eq(i.changesSince(before, [next]).map((x) => `${x.type} ${x.title}`).sort(), ['cleared Beta: Total raised (USD)', 'company Echo', 'edited Alpha: Stage', 'filled Alpha: Headquarters', 'funding Alpha: A', 'rechecked Beta: Stage']);
+  eq(i.changesSince(before, [make({ 'companies.json': '[{' })]), []);
+  eq(i.changesSince(before, [full, make({}, 'new')]).map((x) => x.type), ['study']);
+  eq(i.changesSince(before, [make({ 'companies.json': rows.slice(0, 3), 'funding.json': funding.slice(0, 2) })]).map((x) => x.title), ['Company d', 'Funding round of d']);
+});
+test('recent rounds need a month and are newest first', () => {
+  const s = make({ 'companies.json': rows, 'funding.json': [{ companyId: 'a', date: '2026' }, { companyId: 'b', date: '2026-10' }, { companyId: 'c', date: '2026-12-01' }, { companyId: 'd', date: '2026-01-01' }] });
+  eq(i.recentRounds([s], '2026-12-24').map((r) => r.date), ['2026-12-01', '2026-10']);
+});
+test('investors are matched across sectors from verified entries only', () => {
+  const other = make({ 'companies.json': [{ id: 'z', name: 'Zed', investors: ok(['FUND X']) }, { id: 'y', name: 'Yak', investors: { value: ['Fund X'] } }, { id: 'a2', name: 'alpha', investors: ok(['Fund X']) }] }, 'other');
+  const [x] = i.sharedInvestors([full, other]); eq([x.name, x.sectors, x.rows.map((r) => r.company.name)], ['Fund X', 2, ['Alpha', 'Zed']]);
+});
+test('scores rank on real data and never count a gap as zero', () => {
+  const W = { growth: 0, stage: 2, recent: 0, raised: 1, backers: 0, crowd: 0 }, r = i.scoreAll([full], W, () => null);
+  eq(r.ranked.map((x) => [x.company.id, x.priority]), [['b', 'High'], ['a', 'Medium'], ['d', 'Low']]);
+  eq([r.unranked.map((x) => x.company.id), r.ranked[2].parts.raised, r.ranked.every((x) => x.score >= 0 && x.score <= 100)], [['c'], null, true]);
+  eq(i.scoreAll([full], { ...W, raised: 5 }, () => null).unranked.map((x) => x.company.id), ['c', 'd']);
+  eq(i.scoreAll([full], Object.fromEntries(Object.keys(W).map((k) => [k, 0])), () => null).ranked, []);
+});
+test('official sales compare like months and say when they cannot', () => {
+  const r = o.readSales(sales(24, (j) => (j < 12 ? 100 : 110))); eq([r.period, r.latest, r.year, Math.round(r.growth * 10) / 10], ['Aug to Oct 2026', 330e6, 1320e6, 10]);
+  eq(o.readSales(sales(5, () => 1)).growth, null); eq([o.readSales(''), o.readSales(undefined)], [null, null]);
+  const q = o.readSales('Q3-2025,100 Q4-2025,100 Q1-2026,100 Q2-2026,100 Q3-2026,105'); eq([q.period, q.year, q.growth], ['Q3 2026', 405e6, 5]);
+});
+test('official jobs are read in thousands and matched to the sector', () => {
+  const row = (year, value) => ({ year, period: 'M11', periodName: 'November', value, footnotes: [{ code: 'P' }] });
+  const jobs = o.readJobs({ Results: { series: [{ seriesID: 'CES2000000001', data: [row('2026', '8400'), row('2025', '8000')] }, { seriesID: 'X', data: [] }] } });
+  const f = o.officialFor('23', { jobs, census: {} }); eq([f.jobs.value, f.jobs.growth, f.jobs.period, f.jobs.preliminary, f.sales], [8400000, 5, 'November 2026', true, null]);
+  eq([o.officialFor('', { jobs, census: {} }), o.officialFor('55', { census: {} }).noSurvey], [null, true]);
+});
+test('sources and results are kept to their sector', () => {
+  eq([v.suits('trials', { naics: '52', name: 'Finance' }), v.suits('trials', { naics: '62', name: 'x' }), v.suits('trials', { naics: '', name: 'Biotech' }), v.suits('github', { naics: '23' }), v.suits('nyt', { naics: '23' })], [false, true, true, false, true]);
+  const kept = (id, q, ...titles) => v.relevant(id, q, titles.map((title) => ({ title, detail: '', url: title }))).map((x) => x.title);
+  eq(kept('hackernews', 'mining', 'Lithium mining restarts', 'Bitcoin mining rig', 'How coal mines work'), ['Lithium mining restarts', 'How coal mines work']);
+  eq(kept('awards', 'construction', 'CONSTRUCTION OF DDG 51 SHIPS', 'HOSPITAL CONSTRUCTION'), ['HOSPITAL CONSTRUCTION']);
+  eq(kept('openalex', 'construction', 'Anything'), ['Anything']);
+});
+test('news about a company with an ordinary name needs more than the name', () => {
+  const named = (name, website) => v.aboutCompany({ name, facts: { website: { value: website } } }, 'banking'), is = named('Mercury', 'https://mercury.com');
+  eq(['BepiColombo reaches Mercury', 'Mercury raises $300M', 'Mercury adds bank accounts'].map((title) => is({ title, url: 'https://a.com/1' })), [false, true, true]);
+  eq([is({ title: 'Mercury outage', url: 'https://status.mercury.com/x' }), named('OpenEvidence', null)({ title: 'How OpenEvidence works', url: '' })], [true, true]);
+});
+test('a folder with more entries than dots still finds a place for each', () => {
+  const place = placer([[4, 5, 6], [7]]), all = Array.from({ length: 8 }, (_, j) => place({ id: `e${j}`, region: 0 }));
+  eq([new Set(all.slice(0, 3).map((x) => x.spot)).size, all.slice(0, 3).every((x) => !x.shift.some(Boolean)), all.every((x) => [4, 5, 6].includes(x.spot))], [3, true, true]);
+  eq(new Set(all.map((x) => `${x.spot} ${x.shift}`)).size, 8);
+});
+test('printed study keeps every source and numbers each page once', () => {
+  const got = readNarrative('## Overview\n\nOne **big** thing. [A](https://a.com/x_(1).pdf) Then more. [B](https://b.com/)\n\n## Open questions\n\n- Why?\n');
+  eq(got.map((s) => [s.title, s.items.map((i) => [i.kind, i.text, i.urls])]), [['Overview', [['p', 'One **big** thing. Then more.', ['https://a.com/x_(1).pdf', 'https://b.com/']]]], ['Open questions', [['li', 'Why?', []]]]]);
+  const s = createSources(); eq([s.cite(['u', 'v']), s.cite(['v', 'w', 'v']), s.all().length], [[1, 2], [2, 3], 3]);
+});
+document.getElementById('out').textContent = `${out.length - failed} passed, ${failed} failed\n\n${out.join('\n')}`;
+</script>
